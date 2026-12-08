@@ -1,0 +1,90 @@
+# hemmingway-bench
+
+Lightweight, zero-dependency Node.js CLI and library for measuring Time-To-First-Token (TTFT), end-to-end streaming latency, and token throughput (`tok/s`) on any OpenAI-compatible `/v1/chat/completions` endpoint — built with defaults for [Hemmingway Cloud](https://cloud.hemmingway.io/).
+
+Prefer a browser-based test? Try the hosted [Hemmingway Cloud Speed Test](https://cloud.hemmingway.io/tools/speed-test/).
+
+## Features
+
+- **Zero runtime dependencies** — uses native Node.js `fetch` and `ReadableStream` (`Node >= 18`).
+- **True streaming SSE telemetry** — measures Time-To-First-Token (`ttftMs`), end-to-end latency (`totalMs`), and generation throughput (`tok/s`).
+- **Statistical summary** — computes `min`, `p50`, `p95`, `max`, and `mean` across runs, excluding configurable warmup requests.
+- **Concurrency & output modes** — benchmark concurrent workers and emit either a Markdown summary table or machine-readable JSON.
+
+## Quick Start
+
+```bash
+git clone https://github.com/lukeckprobierts/hemmingway-bench.git
+cd hemmingway-bench
+chmod +x bin/hemmingway-bench.mjs
+
+export HEMMINGWAY_API_KEY="your_api_key"
+node bin/hemmingway-bench.mjs --model qwen4-35b --runs 5
+```
+
+Or install globally / run via `npx`:
+
+```bash
+npx github:lukeckprobierts/hemmingway-bench --model qwen4-35b --runs 5 --format markdown
+```
+
+## Live Hemmingway Cloud Models
+
+Default base URL: `https://cloud.hemmingway.io/v1` (see the full [Hemmingway Cloud Model Directory](https://cloud.hemmingway.io/models/)).
+
+| Model ID | Purpose | Context | Max Output |
+| --- | --- | ---: | ---: |
+| `qwen4-35b` | Coding, reasoning, tool calling, 1M context | 1M | 64k |
+| `hemmingway-1.5` | Natural prose & long-form writing | 256k | 32k |
+| `hemmingway-1` | Everyday writing, replies, dialogue | 256k | 32k |
+| `hemmingway-script` | Standard Fountain screenplays & dialogue | 256k | 32k |
+
+## CLI Options
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--base-url <url>` | `$HEMMINGWAY_BASE_URL` or `https://cloud.hemmingway.io/v1` | OpenAI-compatible API base URL |
+| `--api-key <key>` | `$HEMMINGWAY_API_KEY` or `$OPENAI_API_KEY` | Bearer API key |
+| `--model <id>` | `qwen4-35b` | Model ID to benchmark |
+| `--prompt <text>` | 120-word overview prompt | User prompt sent in each run |
+| `--max-tokens <n>` | `256` | `max_tokens` per request |
+| `--runs <n>` | `5` | Number of measured runs |
+| `--warmup <n>` | `1` | Warmup requests excluded from summary |
+| `--concurrency <n>` | `1` | Parallel worker count |
+| `--timeout-ms <n>` | `60000` | Per-request timeout in milliseconds |
+| `--format <type>` | `markdown` | `markdown` or `json` |
+
+## Programmatic Usage
+
+```js
+import { runBenchmark, formatMarkdownTable } from 'hemmingway-bench';
+
+const report = await runBenchmark({
+  baseUrl: 'https://cloud.hemmingway.io/v1',
+  apiKey: process.env.HEMMINGWAY_API_KEY,
+  model: 'qwen4-35b',
+  runs: 5,
+  warmup: 1,
+  concurrency: 2,
+});
+
+console.log(formatMarkdownTable(report));
+```
+
+## Testing
+
+All tests run offline using `node:test` and an in-process mock HTTP SSE server:
+
+```bash
+npm test
+```
+
+## Links
+
+- [Hemmingway Cloud](https://cloud.hemmingway.io/) — OpenAI-compatible inference API
+- [Online Speed Test](https://cloud.hemmingway.io/tools/speed-test/) — Browser latency & throughput tester
+- [Hemmingway](https://hemmingway.io/) — Writing app & desktop suite
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,35 @@
+{
+  "name": "hemmingway-bench",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI and library for measuring OpenAI-compatible LLM endpoint TTFT, streaming latency, and tokens/sec (p50/p95).",
+  "type": "module",
+  "main": "./src/bench.mjs",
+  "exports": {
+    ".": "./src/bench.mjs"
+  },
+  "bin": {
+    "hemmingway-bench": "./bin/hemmingway-bench.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "llm",
+    "benchmark",
+    "ttft",
+    "latency",
+    "openai-compatible",
+    "streaming",
+    "sse",
+    "hemmingway"
+  ],
+  "homepage": "https://cloud.hemmingway.io/tools/speed-test/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lukeckprobierts/hemmingway-bench.git"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
