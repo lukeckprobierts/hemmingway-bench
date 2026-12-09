@@ -6,10 +6,13 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
+  DEFAULT_BASE_URL,
   formatJson,
   formatMarkdownTable,
+  isHemmingwayHost,
   parseSseStream,
   percentile,
+  resolveApiKey,
   runBenchmark,
   runSingleRequest,
 } from '../src/bench.mjs';
@@ -205,6 +208,235 @@ test('CLI outputs valid JSON against mock server and prints help', async () => {
     const data = JSON.parse(stdout);
     assert.equal(data.summary.runs, 2);
     assert.equal(data.summary.successful, 2);
+  } finally {
+    await srv.close();
+  }
+});
+
+function makeMockSseFetch(capturedRequests, tokens = ['ok']) {
+  return async (url, init) => {
+    capturedRequests.push({ url, headers: init.headers });
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const t of tokens) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: t } }] })}\n\n`),
+          );
+        }
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  };
+}
+
+function withEnv(overrides, fn) {
+  const keys = ['HEMMINGWAY_API_KEY', 'OPENAI_API_KEY', 'HEMMINGWAY_BASE_URL'];
+  const prev = {};
+  for (const k of keys) {
+    prev[k] = process.env[k];
+    if (overrides[k] === undefined) {
+      delete process.env[k];
+    } else {
+      process.env[k] = overrides[k];
+    }
+  }
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete process.env[k];
+        else process.env[k] = prev[k];
+      }
+    });
+}
+
+test('isHemmingwayHost matches only hemmingway.io and subdomains', () => {
+  assert.equal(isHemmingwayHost('hemmingway.io'), true);
+  assert.equal(isHemmingwayHost('cloud.hemmingway.io'), true);
+  assert.equal(isHemmingwayHost('API.HEMMINGWAY.IO'), true);
+  assert.equal(isHemmingwayHost('api.openai.com'), false);
+  assert.equal(isHemmingwayHost('evil-hemmingway.io'), false);
+  assert.equal(isHemmingwayHost('hemmingway.io.attacker.com'), false);
+  assert.equal(isHemmingwayHost('127.0.0.1'), false);
+});
+
+test('host-scoped key resolution (a)-(e) in resolveApiKey and programmatic API before network', async () => {
+  // (a) default Hemmingway host + only OPENAI_API_KEY -> rejected cleanly before network
+  assert.throws(
+    () => resolveApiKey({ env: { OPENAI_API_KEY: 'sk-openai-only' } }),
+    /Refusing to send OPENAI_API_KEY to cloud\.hemmingway\.io\. Set HEMMINGWAY_API_KEY, pass --api-key, or specify --base-url https:\/\/api\.openai\.com\/v1\./,
+  );
+
+  await withEnv({ OPENAI_API_KEY: 'sk-openai-only' }, async () => {
+    let fetchCalled = false;
+    await assert.rejects(
+      () =>
+        runBenchmark({
+          runs: 1,
+          warmup: 0,
+          fetchImpl: async () => {
+            fetchCalled = true;
+            throw new Error('fetch should not be called');
+          },
+        }),
+      /Refusing to send OPENAI_API_KEY to cloud\.hemmingway\.io/,
+    );
+    assert.equal(fetchCalled, false);
+  });
+
+  // (b) default Hemmingway host + HEMMINGWAY_API_KEY -> resolved (ignores OPENAI_API_KEY)
+  const resB = resolveApiKey({
+    env: { HEMMINGWAY_API_KEY: 'hm-secret', OPENAI_API_KEY: 'sk-should-not-send' },
+  });
+  assert.equal(resB.baseUrl, DEFAULT_BASE_URL);
+  assert.equal(resB.hostname, 'cloud.hemmingway.io');
+  assert.equal(resB.apiKey, 'hm-secret');
+
+  await withEnv({ HEMMINGWAY_API_KEY: 'hm-secret', OPENAI_API_KEY: 'sk-should-not-send' }, async () => {
+    const calls = [];
+    const res = await runSingleRequest({ fetchImpl: makeMockSseFetch(calls) });
+    assert.equal(res.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://cloud.hemmingway.io/v1/chat/completions');
+    assert.equal(calls[0].headers.Authorization, 'Bearer hm-secret');
+  });
+
+  // (c) https://api.openai.com/v1 + OPENAI_API_KEY -> resolved (ignores HEMMINGWAY_API_KEY)
+  const resC = resolveApiKey({
+    baseUrl: 'https://api.openai.com/v1',
+    env: { OPENAI_API_KEY: 'sk-openai', HEMMINGWAY_API_KEY: 'hm-should-not-send' },
+  });
+  assert.equal(resC.hostname, 'api.openai.com');
+  assert.equal(resC.apiKey, 'sk-openai');
+
+  await withEnv({ OPENAI_API_KEY: 'sk-openai', HEMMINGWAY_API_KEY: 'hm-should-not-send' }, async () => {
+    const calls = [];
+    const report = await runBenchmark({
+      baseUrl: 'https://api.openai.com/v1',
+      runs: 1,
+      warmup: 0,
+      fetchImpl: makeMockSseFetch(calls),
+    });
+    assert.equal(report.summary.successful, 1);
+    assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(calls[0].headers.Authorization, 'Bearer sk-openai');
+  });
+
+  // (d) https://api.openai.com/v1 + only HEMMINGWAY_API_KEY -> rejected cleanly before network
+  assert.throws(
+    () =>
+      resolveApiKey({
+        baseUrl: 'https://api.openai.com/v1',
+        env: { HEMMINGWAY_API_KEY: 'hm-only' },
+      }),
+    /Refusing to send HEMMINGWAY_API_KEY to api\.openai\.com\. Set OPENAI_API_KEY or pass --api-key explicitly\./,
+  );
+
+  await withEnv({ HEMMINGWAY_API_KEY: 'hm-only' }, async () => {
+    let fetchCalled = false;
+    await assert.rejects(
+      () =>
+        runSingleRequest({
+          baseUrl: 'https://api.openai.com/v1',
+          fetchImpl: async () => {
+            fetchCalled = true;
+            throw new Error('fetch should not be called');
+          },
+        }),
+      /Refusing to send HEMMINGWAY_API_KEY to api\.openai\.com/,
+    );
+    assert.equal(fetchCalled, false);
+  });
+
+  // (e) explicit apiKey -> accepted on either host regardless of env
+  const resE1 = resolveApiKey({
+    baseUrl: DEFAULT_BASE_URL,
+    apiKey: 'explicit-hm',
+    env: { OPENAI_API_KEY: 'sk-only' },
+  });
+  assert.equal(resE1.apiKey, 'explicit-hm');
+
+  const resE2 = resolveApiKey({
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'explicit-oai',
+    env: { HEMMINGWAY_API_KEY: 'hm-only' },
+  });
+  assert.equal(resE2.apiKey, 'explicit-oai');
+
+  // Invalid base URL fails fast with a clear error
+  assert.throws(() => resolveApiKey({ baseUrl: 'not-a-valid-url', env: {} }), /Invalid base URL/);
+});
+
+test('CLI enforces host-scoped API-key isolation and --api-key override', async () => {
+  const baseEnv = { PATH: process.env.PATH };
+
+  // (a) CLI default Hemmingway host + only OPENAI_API_KEY -> non-zero exit before network
+  await assert.rejects(
+    () =>
+      execFileAsync(process.execPath, [CLI_PATH, '--runs', '1', '--warmup', '0'], {
+        env: { ...baseEnv, OPENAI_API_KEY: 'sk-only' },
+      }),
+    (err) => {
+      assert.notEqual(err.code, 0);
+      assert.match(err.stderr, /Refusing to send OPENAI_API_KEY to cloud\.hemmingway\.io/);
+      return true;
+    },
+  );
+
+  // (d) CLI https://api.openai.com/v1 + only HEMMINGWAY_API_KEY -> non-zero exit before network
+  await assert.rejects(
+    () =>
+      execFileAsync(
+        process.execPath,
+        [CLI_PATH, '--base-url', 'https://api.openai.com/v1', '--runs', '1', '--warmup', '0'],
+        { env: { ...baseEnv, HEMMINGWAY_API_KEY: 'hm-only' } },
+      ),
+    (err) => {
+      assert.notEqual(err.code, 0);
+      assert.match(err.stderr, /Refusing to send HEMMINGWAY_API_KEY to api\.openai\.com/);
+      return true;
+    },
+  );
+
+  const srv = await startMockSseServer({ ttftDelayMs: 5, tokenDelayMs: 2 });
+  try {
+    // (d) CLI third-party mock server + only HEMMINGWAY_API_KEY -> zero requests sent
+    await assert.rejects(
+      () =>
+        execFileAsync(process.execPath, [CLI_PATH, '--base-url', srv.baseUrl, '--runs', '1', '--warmup', '0'], {
+          env: { ...baseEnv, HEMMINGWAY_API_KEY: 'hm-only' },
+        }),
+      (err) => {
+        assert.notEqual(err.code, 0);
+        assert.match(err.stderr, /Refusing to send HEMMINGWAY_API_KEY to 127\.0\.0\.1/);
+        return true;
+      },
+    );
+    assert.equal(srv.requests.length, 0);
+
+    // (c) CLI third-party mock server + OPENAI_API_KEY -> uses OPENAI_API_KEY
+    const { stdout: oaiStdout } = await execFileAsync(
+      process.execPath,
+      [CLI_PATH, '--base-url', srv.baseUrl, '--runs', '1', '--warmup', '0', '--format', 'json'],
+      { env: { ...baseEnv, OPENAI_API_KEY: 'sk-third-party' } },
+    );
+    assert.equal(JSON.parse(oaiStdout).summary.successful, 1);
+    assert.equal(srv.requests.at(-1).headers.authorization, 'Bearer sk-third-party');
+
+    // (e) CLI explicit --api-key overrides env on third-party host even when HEMMINGWAY_API_KEY is set
+    const { stdout: explicitStdout } = await execFileAsync(
+      process.execPath,
+      [CLI_PATH, '--base-url', srv.baseUrl, '--api-key', 'explicit-cli-key', '--runs', '1', '--warmup', '0', '--format', 'json'],
+      { env: { ...baseEnv, HEMMINGWAY_API_KEY: 'hm-only' } },
+    );
+    assert.equal(JSON.parse(explicitStdout).summary.successful, 1);
+    assert.equal(srv.requests.at(-1).headers.authorization, 'Bearer explicit-cli-key');
   } finally {
     await srv.close();
   }

@@ -47,7 +47,7 @@ Default base URL: `https://cloud.hemmingway.io/v1` (see the full [Hemmingway Clo
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--base-url <url>` | `$HEMMINGWAY_BASE_URL` or `https://cloud.hemmingway.io/v1` | OpenAI-compatible API base URL |
-| `--api-key <key>` | `$HEMMINGWAY_API_KEY` or `$OPENAI_API_KEY` | Bearer API key |
+| `--api-key <key>` | Host-scoped (`$HEMMINGWAY_API_KEY` on `*.hemmingway.io`, `$OPENAI_API_KEY` on other hosts) | Bearer API key (explicit `--api-key` overrides on any host) |
 | `--model <id>` | `qwen4-35b` | Model ID to benchmark |
 | `--prompt <text>` | 120-word overview prompt | User prompt sent in each run |
 | `--max-tokens <n>` | `256` | `max_tokens` per request |
@@ -56,6 +56,24 @@ Default base URL: `https://cloud.hemmingway.io/v1` (see the full [Hemmingway Clo
 | `--concurrency <n>` | `1` | Parallel worker count |
 | `--timeout-ms <n>` | `60000` | Per-request timeout in milliseconds |
 | `--format <type>` | `markdown` | `markdown` or `json` |
+
+### Host-Scoped API Key Isolation
+
+Environment variable lookup is strictly scoped to the target hostname so credentials are never sent to the wrong provider by mistake:
+
+- **`hemmingway.io` / `*.hemmingway.io`** (including the default `https://cloud.hemmingway.io/v1`): reads `HEMMINGWAY_API_KEY`. If unset while `OPENAI_API_KEY` is set, the tool fails fast before making any network request.
+- **Third-party hosts** (e.g. `https://api.openai.com/v1`): reads `OPENAI_API_KEY`. If unset while `HEMMINGWAY_API_KEY` is set, the tool fails fast before making any network request.
+- **Explicit override**: passing `--api-key <key>` (or `options.apiKey` programmatically) always takes precedence on any host.
+
+```bash
+# Hemmingway Cloud (uses HEMMINGWAY_API_KEY)
+export HEMMINGWAY_API_KEY="your_hemmingway_key"
+node bin/hemmingway-bench.mjs --model qwen4-35b --runs 5
+
+# OpenAI (uses OPENAI_API_KEY)
+export OPENAI_API_KEY="your_openai_key"
+node bin/hemmingway-bench.mjs --base-url https://api.openai.com/v1 --model gpt-4o-mini --runs 5
+```
 
 ## Programmatic Usage
 

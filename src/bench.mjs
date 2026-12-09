@@ -5,6 +5,69 @@ export const DEFAULT_MODEL = 'qwen4-35b';
 export const DEFAULT_PROMPT = 'Write a concise 120-word overview of event-driven architecture.';
 
 /**
+ * Return true if the hostname belongs to hemmingway.io or a subdomain thereof.
+ */
+export function isHemmingwayHost(hostname) {
+  const normalized = String(hostname || '').toLowerCase();
+  return normalized === 'hemmingway.io' || normalized.endsWith('.hemmingway.io');
+}
+
+/**
+ * Resolve and validate the target API base URL and extract its lowercase hostname.
+ */
+export function resolveBaseUrl(baseUrl, env = process.env) {
+  const candidate =
+    baseUrl !== undefined && baseUrl !== null ? baseUrl : env?.HEMMINGWAY_BASE_URL || DEFAULT_BASE_URL;
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(`Invalid base URL: ${JSON.stringify(candidate)}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Invalid base URL protocol "${parsed.protocol}" in ${candidate}; expected http: or https:`);
+  }
+  return {
+    baseUrl: candidate,
+    hostname: parsed.hostname.toLowerCase(),
+  };
+}
+
+/**
+ * Resolve the Bearer token with strict host-scoped environment variable isolation.
+ * Explicit `apiKey` always takes precedence on any host.
+ */
+export function resolveApiKey({ baseUrl, apiKey, env = process.env } = {}) {
+  const { baseUrl: resolvedBaseUrl, hostname } = resolveBaseUrl(baseUrl, env);
+
+  if (apiKey !== undefined && apiKey !== null) {
+    return {
+      baseUrl: resolvedBaseUrl,
+      hostname,
+      apiKey: String(apiKey),
+    };
+  }
+
+  if (isHemmingwayHost(hostname)) {
+    const key = env?.HEMMINGWAY_API_KEY || '';
+    if (!key && env?.OPENAI_API_KEY) {
+      throw new Error(
+        `Refusing to send OPENAI_API_KEY to ${hostname}. Set HEMMINGWAY_API_KEY, pass --api-key, or specify --base-url https://api.openai.com/v1.`,
+      );
+    }
+    return { baseUrl: resolvedBaseUrl, hostname, apiKey: key };
+  }
+
+  const key = env?.OPENAI_API_KEY || '';
+  if (!key && env?.HEMMINGWAY_API_KEY) {
+    throw new Error(
+      `Refusing to send HEMMINGWAY_API_KEY to ${hostname}. Set OPENAI_API_KEY or pass --api-key explicitly.`,
+    );
+  }
+  return { baseUrl: resolvedBaseUrl, hostname, apiKey: key };
+}
+
+/**
  * Parse an SSE ReadableStream from an OpenAI-compatible chat completions endpoint.
  * Invokes `onEvent` with each parsed JSON payload until `[DONE]` or EOF.
  */
@@ -76,8 +139,8 @@ function summarizeMetric(values) {
  * Run a single streaming chat completion request and collect timing + throughput metrics.
  */
 export async function runSingleRequest({
-  baseUrl = DEFAULT_BASE_URL,
-  apiKey = '',
+  baseUrl,
+  apiKey,
   model = DEFAULT_MODEL,
   prompt = DEFAULT_PROMPT,
   maxTokens = 256,
@@ -86,13 +149,14 @@ export async function runSingleRequest({
   extraBody = {},
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const { baseUrl: resolvedBaseUrl, apiKey: resolvedApiKey } = resolveApiKey({ baseUrl, apiKey });
+  const endpoint = `${resolvedBaseUrl.replace(/\/+$/, '')}/chat/completions`;
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
   };
-  if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
+  if (resolvedApiKey) {
+    headers.Authorization = `Bearer ${resolvedApiKey}`;
   }
 
   const controller = new AbortController();
@@ -218,8 +282,8 @@ export function summarizeRuns(results) {
  */
 export async function runBenchmark(options = {}) {
   const {
-    baseUrl = DEFAULT_BASE_URL,
-    apiKey = '',
+    baseUrl,
+    apiKey,
     model = DEFAULT_MODEL,
     prompt = DEFAULT_PROMPT,
     maxTokens = 256,
@@ -232,13 +296,15 @@ export async function runBenchmark(options = {}) {
     fetchImpl = globalThis.fetch,
   } = options;
 
+  const { baseUrl: resolvedBaseUrl, apiKey: resolvedApiKey } = resolveApiKey({ baseUrl, apiKey });
+
   const safeRuns = Math.max(1, Number(runs) || 1);
   const safeWarmup = Math.max(0, Number(warmup) || 0);
   const safeConcurrency = Math.max(1, Math.min(safeRuns, Number(concurrency) || 1));
 
   const requestOpts = {
-    baseUrl,
-    apiKey,
+    baseUrl: resolvedBaseUrl,
+    apiKey: resolvedApiKey,
     model,
     prompt,
     maxTokens,
@@ -268,7 +334,7 @@ export async function runBenchmark(options = {}) {
 
   return {
     config: {
-      baseUrl: baseUrl.replace(/\/+$/, ''),
+      baseUrl: resolvedBaseUrl.replace(/\/+$/, ''),
       model,
       runs: safeRuns,
       warmup: safeWarmup,

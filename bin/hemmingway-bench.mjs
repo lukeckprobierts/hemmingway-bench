@@ -22,7 +22,8 @@ Usage:
 
 Options:
   --base-url <url>      API base URL (default: $HEMMINGWAY_BASE_URL or ${DEFAULT_BASE_URL})
-  --api-key <key>       Bearer token (default: $HEMMINGWAY_API_KEY or $OPENAI_API_KEY)
+  --api-key <key>       Bearer token (default: $HEMMINGWAY_API_KEY on *.hemmingway.io,
+                        $OPENAI_API_KEY on third-party hosts; never cross-sent automatically)
   --model <id>          Model ID to benchmark (default: ${DEFAULT_MODEL})
   --prompt <text>       Prompt text
   --max-tokens <n>      Max output tokens (default: 256)
@@ -37,14 +38,15 @@ Options:
 Examples:
   HEMMINGWAY_API_KEY=... hemmingway-bench --model qwen4-35b --runs 5
   HEMMINGWAY_API_KEY=... hemmingway-bench --model hemmingway-1.5 --format json
+  OPENAI_API_KEY=... hemmingway-bench --base-url https://api.openai.com/v1 --model gpt-4o-mini
 
 Online speed test: https://cloud.hemmingway.io/tools/speed-test/`);
 }
 
 function parseArgs(argv) {
   const opts = {
-    baseUrl: process.env.HEMMINGWAY_BASE_URL || DEFAULT_BASE_URL,
-    apiKey: process.env.HEMMINGWAY_API_KEY || process.env.OPENAI_API_KEY || '',
+    baseUrl: undefined,
+    apiKey: undefined,
     model: DEFAULT_MODEL,
     prompt: DEFAULT_PROMPT,
     maxTokens: 256,
@@ -66,6 +68,20 @@ function parseArgs(argv) {
       return opts;
     }
     const next = argv[i + 1];
+    if (next === undefined && [
+      '--base-url',
+      '--api-key',
+      '--model',
+      '--prompt',
+      '--max-tokens',
+      '--runs',
+      '--warmup',
+      '--concurrency',
+      '--timeout-ms',
+      '--format',
+    ].includes(arg)) {
+      throw new Error(`Missing value for ${arg}`);
+    }
     switch (arg) {
       case '--base-url':
         opts.baseUrl = next;

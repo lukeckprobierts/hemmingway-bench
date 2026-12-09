@@ -1,6 +1,6 @@
 {
   "name": "hemmingway-bench",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency CLI and library for measuring OpenAI-compatible LLM endpoint TTFT, streaming latency, and tokens/sec (p50/p95).",
   "type": "module",
   "main": "./src/bench.mjs",
