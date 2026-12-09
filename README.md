@@ -1,5 +1,8 @@
 # hemmingway-bench
 
+[![Qwen4 35B Speed](https://cloud.hemmingway.io/benchmarks/badges/qwen4-35b-speed.svg)](https://cloud.hemmingway.io/benchmarks/)
+[![Zero Data Retention](https://cloud.hemmingway.io/benchmarks/badges/cloud-zdr.svg)](https://cloud.hemmingway.io/)
+
 Lightweight, zero-dependency Node.js CLI and library for measuring Time-To-First-Token (TTFT), end-to-end streaming latency, and token throughput (`tok/s`) on any OpenAI-compatible `/v1/chat/completions` endpoint — built with defaults for [Hemmingway Cloud](https://cloud.hemmingway.io/).
 
 Prefer a browser-based test? Try the hosted [Hemmingway Cloud Speed Test](https://cloud.hemmingway.io/tools/speed-test/).
