@@ -104,6 +104,8 @@ npm test
 
 - [Hemmingway Cloud](https://cloud.hemmingway.io/) — OpenAI-compatible inference API
 - [Online Speed Test](https://cloud.hemmingway.io/tools/speed-test/) — Browser latency & throughput tester
+- [OpenAI cURL, Node & Python Generator](https://cloud.hemmingway.io/tools/openai-curl-generator/) — Generate ready-to-run cURL, Node.js `fetch`, and Python SDK commands for streaming SSE and tool calling
+- [Anthropic-to-OpenAI Payload & SDK Migrator](https://cloud.hemmingway.io/tools/anthropic-to-openai-migrator/) — Convert Anthropic `/v1/messages` payloads into OpenAI Chat Completions JSON, Node.js, Python, and cURL
 - [Hemmingway](https://hemmingway.io/) — Writing app & desktop suite
 
 ## License
